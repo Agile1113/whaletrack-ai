@@ -1,0 +1,56 @@
+name: Refresh daily closing prices
+
+on:
+  schedule:
+    - cron: "30 22 * * 1-5"
+  workflow_dispatch:
+
+concurrency:
+  group: whaletrack-data-refresh
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  refresh-prices:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out data pipeline
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Seed the current price cache
+        run: |
+          git fetch origin data-feed
+          mkdir -p data/feed-staging
+          git show FETCH_HEAD:data/whaletrack-prices.json > prices.json
+          git show FETCH_HEAD:data/whaletrack-data13f.json > data13f.json
+          git show FETCH_HEAD:data/whaletrack-data13f.json > data/feed-staging/whaletrack-data13f.json
+          git show FETCH_HEAD:data/whaletrack-funds.json > data/feed-staging/whaletrack-funds.json
+          git show FETCH_HEAD:data/whaletrack.db.gz > data/feed-staging/whaletrack.db.gz
+
+      - name: Refresh completed closes and manifest
+        run: |
+          python3 scripts/update_prices.py
+          python3 scripts/build_remote_snapshot.py --repository "$GITHUB_REPOSITORY" --prices-only
+
+      - name: Publish the updated raw-content data branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/publish_data_feed.sh
+
+      - name: Commit the public manifest
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/manifest.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Refresh WhaleTrack price manifest"
+            git push
+          fi
