@@ -166,6 +166,25 @@ def prices_only(repository: str) -> dict[str, Any]:
     if not price_source.is_file():
         raise FileNotFoundError("prices.json is missing; run scripts/update_prices.py first.")
     STAGING_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    # A queued daily run may start from a checkout that predates the weekly
+    # manifest commit, so rebuild every payload descriptor from the staged
+    # files actually being published instead of trusting the checked-out
+    # manifest's URLs, sizes, or checksums.
+    for key, (_source_name, staged_name) in PAYLOAD_FILES.items():
+        staged_path = STAGING_DIRECTORY / staged_name
+        if key == "prices" or not staged_path.is_file():
+            continue
+        extra = {}
+        if key == "database":
+            extra = {
+                "compression": "gzip",
+                "databaseSizeBytes": len(gzip.decompress(staged_path.read_bytes())),
+            }
+        manifest["payloads"][key] = descriptor(
+            staged_path, payload_url(repository, staged_name), **extra
+        )
+
+    
     price_asset = STAGING_DIRECTORY / PAYLOAD_FILES["prices"][1]
     shutil.copyfile(price_source, price_asset)
     manifest["payloads"]["prices"] = descriptor(
