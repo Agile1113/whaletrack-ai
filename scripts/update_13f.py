@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import csv
+import calendar
 import gzip
 import html
 import io
@@ -30,22 +31,14 @@ from xml.etree import ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 SEC_PAGE = "https://www.sec.gov/data-research/sec-markets-data/form-13f-data-sets"
 EFTS_URL = "https://efts.sec.gov/LATEST/search-index"
 SP500_URL = (
     "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/"
     "master/data/constituents.csv"
 )
-REPORT_PERIODS = {
-    "2026-09-30": {
-        "file": "01sep2026-30nov2026_form13f.zip",
-        "query_from": "2026-12-01",
-    },
-    "2026-06-30": {
-        "file": "01jun2026-31aug2026_form13f.zip",
-        "query_from": "2026-09-01",
-    },
-}
 SEC_USER_AGENT = os.environ.get("SEC_USER_AGENT", "").strip()
 SEC_HEADERS = {
     "User-Agent": SEC_USER_AGENT,
@@ -120,6 +113,79 @@ LEGAL_SUFFIXES = {
 _last_sec_request = 0.0
 
 
+class ArchiveNotPublished(RuntimeError):
+    """The SEC has not published a bulk archive for this filing window yet."""
+
+
+def quarter_end(year: int, quarter: int) -> date:
+    month = quarter * 3
+    return date(year, month, calendar.monthrange(year, month)[1])
+
+
+def quarter_periods(as_of: date, limit: int = 16) -> list[str]:
+    """Return completed quarter ends newest first, based on the supplied date."""
+    quarter = ((as_of.month - 1) // 3) + 1
+    candidate = quarter_end(as_of.year, quarter)
+    if candidate > as_of:
+        quarter -= 1
+        if quarter == 0:
+            quarter = 4
+            year = as_of.year - 1
+        else:
+            year = as_of.year
+    else:
+        year = as_of.year
+
+    periods = []
+    for _ in range(limit):
+        periods.append(quarter_end(year, quarter).isoformat())
+        quarter -= 1
+        if quarter == 0:
+            quarter = 4
+            year -= 1
+    return periods
+
+
+def previous_quarter_period(period: str) -> str:
+    end = date.fromisoformat(period)
+    quarter = ((end.month - 1) // 3) + 1
+    if quarter == 1:
+        return quarter_end(end.year - 1, 4).isoformat()
+    return quarter_end(end.year, quarter - 1).isoformat()
+
+
+def report_archive_filename(period: str) -> str:
+    """SEC bulk archives cover the report quarter's month through +2 months."""
+    end = date.fromisoformat(period)
+    start = date(end.year, end.month, 1)
+    archive_end_month = end.month + 2
+    archive_end_year = end.year
+    if archive_end_month > 12:
+        archive_end_month -= 12
+        archive_end_year += 1
+    archive_end = date(
+        archive_end_year,
+        archive_end_month,
+        calendar.monthrange(archive_end_year, archive_end_month)[1],
+    )
+    return (
+        f"{start.strftime('%d%b%Y').lower()}-"
+        f"{archive_end.strftime('%d%b%Y').lower()}_form13f.zip"
+    )
+
+
+def discover_latest_period(as_of: date, filing_search: Any) -> tuple[str, list[dict[str, Any]]]:
+    """Select the newest completed report quarter with filings already available."""
+    for period in quarter_periods(as_of):
+        start = (date.fromisoformat(period) + timedelta(days=1)).isoformat()
+        filings = filing_search(period, start, as_of.isoformat())
+        if filings:
+            return period, filings
+    raise RuntimeError(
+        f"No completed-quarter 13F filings were found through {as_of.isoformat()}."
+    )
+
+
 class Links(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
@@ -181,19 +247,30 @@ def filing_date(value: str) -> str:
 
 
 def archive_url(period: str) -> str:
-    filename = REPORT_PERIODS[period]["file"]
+    filename = report_archive_filename(period)
     page = sec_get(SEC_PAGE).decode("utf-8", "replace")
     parser = Links()
     parser.feed(page)
     for href in parser.hrefs:
         if filename.lower() in href.lower():
             return urllib.parse.urljoin(SEC_PAGE, href)
-    raise RuntimeError(f"SEC data page did not list the expected archive {filename}")
+    raise ArchiveNotPublished(
+        f"SEC data page has not published the bulk archive {filename}"
+    )
 
 
 def download_archive(period: str, folder: Path) -> Path:
-    url = archive_url(period)
-    destination = folder / REPORT_PERIODS[period]["file"]
+    destination = folder / report_archive_filename(period)
+    try:
+        url = archive_url(period)
+    except ArchiveNotPublished:
+        # New report quarters often have individual EDGAR filings before the
+        # quarterly bulk archive is published. Incremental EDGAR rows fill it.
+        with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("SUBMISSION.TSV", "ACCESSION_NUMBER\tCIK\tFILING_DATE\tSUBMISSIONTYPE\tPERIODOFREPORT\n")
+            archive.writestr("COVERPAGE.TSV", "ACCESSION_NUMBER\tREPORTTYPE\tAMENDMENTTYPE\tFILINGMANAGER_NAME\n")
+            archive.writestr("INFOTABLE.TSV", "ACCESSION_NUMBER\tNAMEOFISSUER\tTITLEOFCLASS\tCUSIP\tVALUE\tSSHPRNAMT\tSSHPRNAMTTYPE\tPUTCALL\tINVESTMENTDISCRETION\tOTHERMANAGER\n")
+        return destination
     body = sec_get(url, identity=True)
     if len(body) < 100_000:
         raise RuntimeError(f"SEC archive response was unexpectedly small: {url}")
@@ -253,8 +330,6 @@ def bulk_period(archive_path: Path, period: str) -> tuple[list[dict[str, str]], 
                 "source": "SEC Form 13F bulk dataset",
             }
         )
-    if not filings:
-        raise RuntimeError(f"No {period} filings in SEC bulk archive {archive_path.name}")
     return filings, cover
 
 
@@ -1091,6 +1166,57 @@ def atomic_json(path: Path, payload: Any) -> None:
     os.replace(temporary, path)
 
 
+def quarter_reference_data(period: str, companies: list[dict[str, str]]) -> dict[str, Any]:
+    """Load the matching quarter-close cache or fetch prices for this period."""
+    path = ROOT / "value_reference_prices.json"
+    if path.is_file():
+        try:
+            cached = json.loads(path.read_text())
+            if cached.get("date") == period and len(cached.get("prices", {})) >= 450:
+                return cached
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    from scripts.update_prices import NEW_YORK, completed_closes
+
+    end = date.fromisoformat(period)
+    close_of_day = datetime.combine(end, datetime.min.time(), NEW_YORK) + timedelta(
+        days=1, seconds=-1
+    )
+    prices: dict[str, float] = {}
+    for index, company in enumerate(companies, 1):
+        ticker = company["ticker"]
+        try:
+            rows = completed_closes(ticker, close_of_day)
+            matching = [row for row in rows if row["date"] <= period]
+            if matching:
+                latest = max(matching, key=lambda row: row["date"])
+                prices[ticker] = float(latest["close"])
+        except Exception as error:
+            print(
+                f"WARN quarter-close price unavailable for {ticker}: {error}",
+                file=sys.stderr,
+            )
+        if index % 50 == 0:
+            print(f"  quarter-close prices fetched: {index}/{len(companies)}")
+        time.sleep(0.15)
+
+    if len(prices) < 450:
+        raise RuntimeError(
+            f"Only {len(prices)} quarter-close prices are available for {period}; "
+            "at least 450 are required for 13F value normalization."
+        )
+    result = {
+        "availableCount": len(prices),
+        "date": period,
+        "prices": prices,
+        "source": "Yahoo Finance chart API",
+        "tickerCount": len(companies),
+    }
+    atomic_json(path, result)
+    return result
+
+
 def main() -> None:
     if not SEC_USER_AGENT or "@" not in SEC_USER_AGENT or "example.com" in SEC_USER_AGENT.lower():
         raise RuntimeError(
@@ -1099,33 +1225,47 @@ def main() -> None:
     as_of = datetime.now(timezone.utc).astimezone(ZoneInfo("Asia/Seoul")).date().isoformat()
     generated_at = datetime.now(timezone.utc).astimezone(ZoneInfo("Asia/Seoul"))
     dataset_id = generated_at.strftime("%Y%m%d-%H%M%S")
-    print("Collecting SEC 13F bulk archives for Q3 and Q2 2026…")
+    end = date.fromisoformat(as_of)
+    current_period, discovered_current = discover_latest_period(
+        end, incremental_filing_sources
+    )
+    previous_period = previous_quarter_period(current_period)
+    periods = (current_period, previous_period)
+    print(
+        "Collecting the latest available SEC 13F quarter "
+        f"{current_period} against baseline {previous_period}…"
+    )
     with tempfile.TemporaryDirectory(prefix="whaletrack-13f-") as temp:
         folder = Path(temp)
         archive_paths = {
-            period: download_archive(period, folder) for period in REPORT_PERIODS
+            period: download_archive(period, folder) for period in periods
         }
         all_filings: dict[str, list[dict[str, str]]] = {}
         bulk_cutoffs: dict[str, str] = {}
         for period, archive_path in archive_paths.items():
             filings, _ = bulk_period(archive_path, period)
             all_filings[period] = filings
-            bulk_cutoffs[period] = max(f["date"] for f in filings)
+            bulk_cutoffs[period] = max(
+                (f["date"] for f in filings if f.get("date")),
+                default=period,
+            )
             print(
                 f"  {period}: {len(filings):,} bulk submissions through "
                 f"{bulk_cutoffs[period]}"
             )
 
-        end = date.fromisoformat(as_of)
         extra_rows: dict[str, dict[str, list[dict[str, str]]]] = {
-            period: {} for period in REPORT_PERIODS
+            period: {} for period in periods
         }
         post_counts: dict[str, dict[str, int]] = {}
-        for period, config in REPORT_PERIODS.items():
-            start_text = (
-                date.fromisoformat(bulk_cutoffs[period]) + timedelta(days=1)
-            ).isoformat()
-            sources = incremental_filing_sources(period, start_text, as_of)
+        for period in periods:
+            if period == current_period and bulk_cutoffs[period] == period:
+                sources = discovered_current
+            else:
+                start_text = (
+                    date.fromisoformat(bulk_cutoffs[period]) + timedelta(days=1)
+                ).isoformat()
+                sources = incremental_filing_sources(period, start_text, as_of)
             counts = Counter(str(source.get("form", "unknown")) for source in sources)
             post_counts[period] = dict(counts)
             print(
@@ -1142,87 +1282,89 @@ def main() -> None:
 
         companies, by_name = load_universe()
         print(f"  S&P 500 search universe: {len(companies):,} symbols")
-        reference_data = json.loads(
-            (ROOT / "value_reference_prices.json").read_text()
-        )
-        if reference_data.get("date") != "2026-09-30":
-            raise RuntimeError("value_reference_prices.json must contain 2026-09-30 closes.")
+        reference_data = quarter_reference_data(current_period, companies)
         reference_prices = reference_data.get("prices", {})
         if sum(1 for price in reference_prices.values() if price and price > 0) < 450:
-            raise RuntimeError("Not enough Q3 period-close prices to normalize 13F values.")
-        q3 = load_quarter_rows(
-            archive_paths["2026-09-30"],
-            all_filings["2026-09-30"],
-            extra_rows["2026-09-30"],
+            raise RuntimeError(
+                f"Not enough {current_period} quarter-close prices to normalize 13F values."
+            )
+        current = load_quarter_rows(
+            archive_paths[current_period],
+            all_filings[current_period],
+            extra_rows[current_period],
             by_name,
             reference_prices,
             reference_data["date"],
         )
-        q2 = load_quarter_rows(
-            archive_paths["2026-06-30"],
-            all_filings["2026-06-30"],
-            extra_rows["2026-06-30"],
+        previous = load_quarter_rows(
+            archive_paths[previous_period],
+            all_filings[previous_period],
+            extra_rows[previous_period],
             by_name,
         )
-        if q3["filteredRows"] == 0 or q2["filteredRows"] == 0:
+        if current["filteredRows"] == 0 or previous["filteredRows"] == 0:
             raise RuntimeError("SEC holdings filter produced an empty quarter; leaving existing files intact.")
-        facts = share_facts(companies, "2026-09-30")
+        facts = share_facts(companies, current_period)
         serialized_stocks = [
-            serialize_stock(company, q3, q2, facts) for company in companies
+            serialize_stock(company, current, previous, facts) for company in companies
         ]
         matched_tickers = sum(1 for item in serialized_stocks if item["institutions"] > 0)
         db_metadata = {
             "datasetId": dataset_id,
-            "period": "2026-09-30",
-            "previousPeriod": "2026-06-30",
-            "filingDateFrom": q3["filedFrom"],
-            "filingDateTo": q3["filedTo"],
-            "filerCount": len(q3["issuers"]),
-            "holdingCount": q3["filteredRows"],
+            "period": current_period,
+            "previousPeriod": previous_period,
+            "filingDateFrom": current["filedFrom"],
+            "filingDateTo": current["filedTo"],
+            "filerCount": len(current["issuers"]),
+            "holdingCount": current["filteredRows"],
             "methodology": METHOD,
-            "valueNormalization": q3["valueNormalization"],
+            "valueNormalization": current["valueNormalization"],
         }
         database_path = ROOT / "assets" / "whaletrack.db"
-        write_database(database_path, serialized_stocks, q3, q2, db_metadata)
-        funds = build_funds(q3)
+        write_database(database_path, serialized_stocks, current, previous, db_metadata)
+        funds = build_funds(current)
         quarter_summary = {
             "datasetId": dataset_id,
             "generatedAt": generated_at.isoformat(timespec="seconds"),
-            "period": "2026-09-30",
-            "previousPeriod": "2026-06-30",
-            "filedFrom": q3["filedFrom"],
-            "filedTo": q3["filedTo"],
-            "filerCount": len(q3["issuers"]),
-            "filingCount": len(q3["filings"]),
-            "holdingCount": q3["filteredRows"],
+            "period": current_period,
+            "previousPeriod": previous_period,
+            "filedFrom": current["filedFrom"],
+            "filedTo": current["filedTo"],
+            "filerCount": len(current["issuers"]),
+            "filingCount": len(current["filings"]),
+            "holdingCount": current["filteredRows"],
             "trackedTickerCount": len(companies),
             "matchedTickerCount": matched_tickers,
             "filteredStockPositionCount": sum(
-                len(q3["stocks"].get(item["ticker"], {})) for item in serialized_stocks
+                len(current["stocks"].get(item["ticker"], {})) for item in serialized_stocks
             ),
-            "baselineFilingDateFrom": q2["filedFrom"],
-            "baselineFilingDateTo": q2["filedTo"],
-            "baselineFilerCount": len(q2["issuers"]),
-            "baselineHoldingCount": q2["filteredRows"],
+            "baselineFilingDateFrom": previous["filedFrom"],
+            "baselineFilingDateTo": previous["filedTo"],
+            "baselineFilerCount": len(previous["issuers"]),
+            "baselineHoldingCount": previous["filteredRows"],
             "checkedThrough": as_of,
             "bulkDatasetThrough": bulk_cutoffs,
             "postBulkFilings": post_counts,
-            "valueNormalization": q3["valueNormalization"],
-            "sharesOutstandingSource": "SEC Company Facts, latest reported end date no later than 2026-09-30",
+            "valueNormalization": current["valueNormalization"],
+            "sharesOutstandingSource": (
+                "SEC Company Facts, latest reported end date no later than "
+                f"{current_period}"
+            ),
             "universeSource": SP500_URL,
             "universeAsOf": as_of,
             "methodology": METHOD,
-            "updateAutomation": "Manual command required; no scheduled job configured.",
+            "updateAutomation": "Weekly SEC collection workflow; filings remain quarterly and delayed.",
         }
         data_output = {
             "datasetId": dataset_id,
             "generatedAt": generated_at.isoformat(timespec="seconds"),
-            "period": "30-SEP-2026",
-            "prevPeriod": "30-JUN-2026",
-            "filedFrom": q3["filedFrom"],
-            "filedTo": q3["filedTo"],
+            "period": date.fromisoformat(current_period).strftime("%d-%b-%Y").upper(),
+            "prevPeriod": date.fromisoformat(previous_period).strftime("%d-%b-%Y").upper(),
+            "filedFrom": current["filedFrom"],
+            "filedTo": current["filedTo"],
             "coverage": quarter_summary,
             "methodology": METHOD,
+            "quarterClosePrices": reference_prices,
             "universe": companies,
             "stocks": {item["ticker"]: {k: v for k, v in item.items() if k not in {"_allChanges", "ticker", "name", "sector", "cik"}} | {
                 "name": item["name"],
@@ -1235,7 +1377,7 @@ def main() -> None:
         atomic_json(ROOT / "funds.json", {"coverage": quarter_summary, "funds": funds})
         atomic_json(
             ROOT / "share_outstanding.json",
-            {"period": "2026-09-30", "symbols": facts},
+            {"period": current_period, "symbols": facts},
         )
     files = [
         ROOT / "data13f.json",
@@ -1246,11 +1388,11 @@ def main() -> None:
     print(
         "Generated "
         f"{len(companies):,} searchable tickers, {matched_tickers:,} with tracked "
-        f"positions, {len(q3['issuers']):,} Q3 filtered filers, "
-        f"{q3['filteredRows']:,} filtered Q3 holdings rows."
+        f"positions, {len(current['issuers']):,} {current_period} filtered filers, "
+        f"{current['filteredRows']:,} filtered holdings rows."
     )
     print(
-        f"Q3 filing date range {q3['filedFrom']} to {q3['filedTo']}; "
+        f"Latest-quarter filing date range {current['filedFrom']} to {current['filedTo']}; "
         f"SEC search checked through {as_of}."
     )
     for path in files:

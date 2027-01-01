@@ -16,6 +16,8 @@ import {
 } from '../components/ui';
 import { useDataSnapshot } from '../lib/dataSnapshotContext';
 import { useSubscription } from '../lib/billing';
+import { useSmartSummary } from '../lib/useSmartSummary';
+const { comparisonLabel, formatQuarter } = require('../lib/periods.cjs');
 
 function topChanges(categories, stocks) {
   return stocks
@@ -35,7 +37,12 @@ function topChanges(categories, stocks) {
 
 export default function AiSummaryScreen() {
   const { entitled } = useSubscription();
-  const { coverage, stocks } = useDataSnapshot();
+  const { coverage, stocks, dataVersion, aiSummaryEndpoint } = useDataSnapshot();
+  const smartSummary = useSmartSummary(aiSummaryEndpoint, {
+    dataVersion,
+    period: coverage.period,
+    previousPeriod: coverage.previousPeriod,
+  });
   const upFilers = useMemo(
     () => stocks.filter((stock) => Number(stock.institutions) > Number(stock.prevInstitutions)),
     [stocks],
@@ -63,7 +70,7 @@ export default function AiSummaryScreen() {
         <Button onPress={() => router.back()} testID="summary-back" tone="secondary">
           Back
         </Button>
-        <PageTitle eyebrow="Data-generated research">Full AI summary</PageTitle>
+        <PageTitle eyebrow="Data-generated research">Full Smart Summary</PageTitle>
         <DataBanner compact />
         <EmptyState title="Full summary is a Premium feature">
           The free preview shows aggregate quarter changes. Premium adds a
@@ -92,22 +99,32 @@ export default function AiSummaryScreen() {
       >
         Back to app
       </Button>
-      <PageTitle
-        eyebrow="Premium · generated from filing numbers"
-        subtitle="A deterministic summary of the filtered SEC snapshot; no model call or trade-intent inference."
+        <PageTitle
+        eyebrow="Premium · filing-data summary"
+        subtitle="A formula-based summary unless a remote summary endpoint is configured; no trade-intent inference."
       >
-        Full AI summary
+        Full Smart Summary
       </PageTitle>
       <DataBanner />
 
       <Card>
+        <SectionTitle>
+          {smartSummary.status === 'remote' ? 'Remote AI summary' : 'Formula-based Smart Summary'}
+        </SectionTitle>
+        <Text style={{ color: C.text, fontSize: 13, lineHeight: 20 }}>
+          {smartSummary.summary ||
+            'This comparison is calculated from the reported filing counts below. No AI model is called unless a remote summary endpoint is configured.'}
+        </Text>
+      </Card>
+
+      <Card>
         <SectionTitle>Quarter comparison</SectionTitle>
         <Text style={{ color: C.text, fontSize: 13, lineHeight: 21 }}>
-          Across {formatNumber(maxCount, 0)} tickers with mapped Q3 holdings,
+          Across {formatNumber(maxCount, 0)} tickers with mapped {formatQuarter(coverage.period)} holdings,
           reporting filer counts increased for {formatNumber(upFilers.length, 0)}
           {' '}stocks and decreased for {formatNumber(downFilers.length, 0)}.
           Reported share totals increased for {formatNumber(shareUp, 0)} stocks.
-          These are Q3 versus Q2 filing counts, not current trading activity.
+          These are {comparisonLabel(coverage.period, coverage.previousPeriod)} filing counts, not current trading activity.
         </Text>
         <Text style={{ color: C.muted, fontSize: 12, lineHeight: 18, marginTop: 9 }}>
           Aggregate ownership percentages are not summed: the source is a filtered

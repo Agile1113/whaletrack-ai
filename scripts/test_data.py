@@ -5,6 +5,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,15 +13,56 @@ sys.path.insert(0, str(ROOT))
 
 from scripts.update_13f import (  # noqa: E402
     classify_value_units,
+    discover_latest_period,
     eligible,
     is_thousand_unit_value,
     map_ticker,
     normalize_company,
+    previous_quarter_period,
+    quarter_periods,
+    report_archive_filename,
     selected_filings,
 )
 
 
 class CollectorRulesTests(unittest.TestCase):
+    def test_quarter_detection_rolls_to_q4_when_february_filings_exist(self):
+        available = {
+            "2026-12-31": [
+                {"period_ending": "2026-12-31", "adsh": "q4-filing"}
+            ],
+            "2026-09-30": [
+                {"period_ending": "2026-09-30", "adsh": "q3-filing"}
+            ],
+        }
+
+        def filing_search(period, start, end):
+            self.assertEqual(end, "2027-02-20")
+            return available.get(period, [])
+
+        current, filings = discover_latest_period(date(2027, 2, 20), filing_search)
+        self.assertEqual(current, "2026-12-31")
+        self.assertEqual(previous_quarter_period(current), "2026-09-30")
+        self.assertEqual([row["adsh"] for row in filings], ["q4-filing"])
+        self.assertEqual(
+            quarter_periods(date(2027, 2, 20))[:2],
+            ["2026-12-31", "2026-09-30"],
+        )
+        self.assertEqual(
+            report_archive_filename(current),
+            "01dec2026-28feb2027_form13f.zip",
+        )
+
+    def test_latest_completed_quarter_falls_back_when_newer_quarter_has_no_filings(self):
+        current, _ = discover_latest_period(
+            date(2027, 1, 15),
+            lambda period, _start, _end: (
+                [{"period_ending": period}] if period == "2026-09-30" else []
+            ),
+        )
+        self.assertEqual(current, "2026-09-30")
+        self.assertEqual(previous_quarter_period(current), "2026-06-30")
+
     def test_filter_keeps_sole_and_defined_share_rows(self):
         base = {
             "SSHPRNAMTTYPE": "SH",
@@ -206,6 +248,15 @@ class GeneratedSnapshotTests(unittest.TestCase):
         manifest = json.loads((ROOT / "data" / "manifest.json").read_text())
         self.assertEqual(manifest["schemaVersion"], 1)
         self.assertEqual(manifest["asOf"]["priceDate"], self.prices["metadata"]["priceDate"])
+        self.assertEqual(manifest["asOf"]["reportPeriod"], self.data["coverage"]["period"])
+        self.assertEqual(
+            manifest["asOf"]["previousPeriod"],
+            self.data["coverage"]["previousPeriod"],
+        )
+        self.assertEqual(
+            manifest["asOf"]["valueReferenceDate"],
+            self.data["coverage"]["valueNormalization"]["referenceDate"],
+        )
         self.assertEqual(
             manifest["asOf"]["filingsCheckedThrough"],
             self.data["coverage"]["checkedThrough"],

@@ -27,7 +27,9 @@
     "data:update:prices": "python3 scripts/update_prices.py",
     "test:data": "python3 -m unittest discover -s scripts -p 'test_*.py'",
     "test:search": "node scripts/test_search.cjs",
-    "test": "npm run test:data && npm run test:search",
+    "test:periods": "node scripts/test_periods.cjs",
+    "test:summary": "node scripts/test_remote_summary.cjs",
+    "test": "npm run test:data && npm run test:search && npm run test:periods && npm run test:summary",
     "lint": "npx @expo/agent-cli lint"
   },
   "private": true,

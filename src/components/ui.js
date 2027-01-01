@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { hasConfiguredManifestUrl, REMOTE_MANIFEST_URL } from '../config/dataSource';
 import { useDataSnapshot } from '../lib/dataSnapshotContext';
+const { comparisonLabel } = require('../lib/periods.cjs');
 
 export const C = {
   background: '#061426',
@@ -60,13 +61,6 @@ export function formatShares(value, signed = false) {
   return `${prefix}${formatNumber(number)} shares`;
 }
 
-function filingPeriodLabel(period) {
-  const match = String(period || '').match(/^(\d{4})-(\d{2})-\d{2}$/);
-  if (!match) return period || 'Q3 2026';
-  const quarter = Math.ceil(Number(match[2]) / 3);
-  return `Q${quarter} ${match[1]}`;
-}
-
 export function Screen({ children, testID }) {
   return (
     <SafeAreaView style={styles.safe} testID={testID}>
@@ -106,6 +100,11 @@ export function Card({ children, style }) {
 
 export function DataBanner({ compact = false }) {
   const { coverage, priceMetadata, source, dataVersion, asOf } = useDataSnapshot();
+  const period = coverage.period;
+  const referenceDate =
+    asOf.valueReferenceDate ||
+    coverage.valueNormalization?.referenceDate ||
+    'not available';
   const start = coverage.filedFrom || 'Unknown';
   const end = coverage.filedTo || 'Unknown';
   const filers =
@@ -126,7 +125,7 @@ export function DataBanner({ compact = false }) {
   return (
     <View style={styles.dataBanner} testID="data-status">
       <Text style={styles.dataTitle}>
-        SEC Form 13F · {filingPeriodLabel(coverage.period)}
+        SEC Form 13F · {comparisonLabel(period, coverage.previousPeriod)}
       </Text>
       <Text style={styles.dataText}>
         Filed {start}–{end} · checked {asOf.filingsCheckedThrough || coverage.checkedThrough || end}
@@ -144,7 +143,7 @@ export function DataBanner({ compact = false }) {
         {sourceLabel} data · {String(dataVersion || 'bundled').slice(0, 16)}
       </Text>
       <Text style={styles.dataLimit}>
-        Confirmed $000 values converted using 2026-09-30 closes; ambiguous outliers remain as filed.
+        Confirmed $000 values converted using {referenceDate} closes; ambiguous outliers remain as filed.
       </Text>
       <Text style={styles.dataLimit}>
         Filtered 13F subset, not total institutional ownership.{' '}

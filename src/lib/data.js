@@ -2,6 +2,7 @@ import rawData from '../../data13f.json';
 import rawPrices from '../../prices.json';
 import rawFunds from '../../funds.json';
 const { filterStocks } = require('./search');
+const { normalizePeriodEnd } = require('./periods.cjs');
 
 const fallbackNames = {
   NVDA: 'NVIDIA',
@@ -13,8 +14,8 @@ const fallbackNames = {
 
 export function buildSnapshot(dataPayload, fundsPayload, pricesPayload) {
   const snapshotCoverage = dataPayload.coverage || {
-    period: dataPayload.period || '30-SEP-2026',
-    previousPeriod: dataPayload.prevPeriod || '30-JUN-2026',
+    period: normalizePeriodEnd(dataPayload.period),
+    previousPeriod: normalizePeriodEnd(dataPayload.prevPeriod),
     filedFrom: dataPayload.filedFrom || 'Unknown',
     filedTo: dataPayload.filedTo || 'Unknown',
     checkedThrough: dataPayload.filedTo || 'Unknown',
@@ -80,6 +81,7 @@ export function buildSnapshot(dataPayload, fundsPayload, pricesPayload) {
     stocks,
     funds,
     priceMetadata,
+    quarterClosePrices: dataPayload.quarterClosePrices || {},
     popularTickers: dataPayload.popularTickers || [
       'NVDA',
       'TSLA',

@@ -20,6 +20,7 @@ import { useDataSnapshot } from '../../lib/dataSnapshotContext';
 import { useSubscription } from '../../lib/billing';
 import { useWhaleDatabase } from '../../lib/database';
 import { getWatchlist, saveWatchlist } from '../../lib/watchlist';
+const { formatQuarter } = require('../../lib/periods.cjs');
 
 const CATEGORIES = [
   { id: 'new', label: 'New' },
@@ -43,7 +44,7 @@ function freePreview(category, stocks) {
 }
 
 export default function AlertsScreen() {
-  const { stocks } = useDataSnapshot();
+  const { stocks, coverage } = useDataSnapshot();
   const database = useWhaleDatabase();
   const { entitled } = useSubscription();
   const [category, setCategory] = useState('new');
@@ -54,6 +55,7 @@ export default function AlertsScreen() {
   const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState('');
   const preview = useMemo(() => freePreview(category, stocks), [category, stocks]);
+  const currentQuarter = formatQuarter(coverage.period);
 
   useEffect(() => {
     if (!entitled) return undefined;
@@ -158,7 +160,7 @@ export default function AlertsScreen() {
           Watchlist alerts · Premium
         </Text>
         <Text style={{ color: C.muted, fontSize: 12, lineHeight: 18, marginTop: 6 }}>
-          The watchlist filters this in-app Q3 snapshot. It does not send push
+          The watchlist filters this in-app {currentQuarter} snapshot. It does not send push
           notifications or refresh SEC data in the background.
         </Text>
         {entitled ? (

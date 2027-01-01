@@ -9,7 +9,11 @@ import React, {
   useState,
 } from 'react';
 import { AppState, Platform } from 'react-native';
-import { REMOTE_MANIFEST_URL, hasConfiguredManifestUrl } from '../config/dataSource';
+import {
+  AI_SUMMARY_ENDPOINT,
+  REMOTE_MANIFEST_URL,
+  hasConfiguredManifestUrl,
+} from '../config/dataSource';
 import bundledManifest from '../../data/manifest.json';
 import {
   buildSnapshot,
@@ -87,6 +91,10 @@ export function DataSnapshotProvider({ children }) {
     source: 'bundled',
     dataVersion: bundledManifest.dataVersion || bundledSnapshot.datasetId,
     asOf: bundledManifest.asOf || fallbackAsOf(bundledSnapshot),
+    aiSummaryEndpoint:
+      bundledManifest.aiSummaryEndpoint ||
+      bundledManifest.summary?.endpoint ||
+      AI_SUMMARY_ENDPOINT,
     databaseName: null,
   }));
   const active = useRef(true);
@@ -110,6 +118,12 @@ export function DataSnapshotProvider({ children }) {
           ? bundledManifest.dataVersion
           : snapshot.datasetId),
       asOf: result.manifest?.asOf || bundledManifest.asOf || fallbackAsOf(snapshot),
+      aiSummaryEndpoint:
+        result.manifest?.aiSummaryEndpoint ||
+        result.manifest?.summary?.endpoint ||
+        bundledManifest.aiSummaryEndpoint ||
+        bundledManifest.summary?.endpoint ||
+        AI_SUMMARY_ENDPOINT,
       databaseName: databaseName || null,
     });
   }, []);
@@ -203,6 +217,7 @@ export function DataSnapshotProvider({ children }) {
       source: state.source,
       dataVersion: state.dataVersion,
       asOf: state.asOf,
+      aiSummaryEndpoint: state.aiSummaryEndpoint,
       databaseName: state.databaseName,
       refreshNow: () => refresh(true),
     }),

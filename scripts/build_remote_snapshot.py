@@ -134,6 +134,8 @@ def full_build(repository: str) -> dict[str, Any]:
         "schemaVersion": 1,
         "dataVersion": data_version(payloads),
         "asOf": {
+            "reportPeriod": coverage.get("period"),
+            "previousPeriod": coverage.get("previousPeriod"),
             "filingDateRange": {
                 "from": coverage.get("filedFrom", data.get("filedFrom", "Unknown")),
                 "to": coverage.get("filedTo", data.get("filedTo", "Unknown")),
@@ -144,6 +146,9 @@ def full_build(repository: str) -> dict[str, Any]:
             "filerCount": coverage.get("filerCount"),
             "holdingsCount": coverage.get("holdingCount"),
             "priceDate": prices.get("metadata", {}).get("priceDate", "Unknown"),
+            "valueReferenceDate": coverage.get("valueNormalization", {}).get(
+                "referenceDate"
+            ),
             "generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         },
         "payloads": payloads,

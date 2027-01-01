@@ -21,6 +21,7 @@ import {
   getStockChanges,
 } from '../../lib/data';
 import { useDataSnapshot } from '../../lib/dataSnapshotContext';
+const { formatQuarter } = require('../../lib/periods.cjs');
 const { filterStocks } = require('../../lib/search');
 
 function changeRowsFor(types, stocks) {
@@ -72,12 +73,14 @@ export default function HomeScreen() {
     () => stocks.filter((stock) => Number(stock.shares) > Number(stock.prevShares)).length,
     [stocks],
   );
+  const currentQuarter = formatQuarter(coverage.period);
+  const previousQuarter = formatQuarter(coverage.previousPeriod, 'prior quarter');
 
   return (
     <Screen testID="screen-home">
       <PageTitle
         eyebrow="Institutional filings · research dashboard"
-        subtitle="Q3 2026 filings versus the Q2 2026 baseline."
+        subtitle={`${currentQuarter} filings versus the ${previousQuarter} baseline.`}
       >
         WhaleTrack AI
       </PageTitle>
@@ -106,23 +109,23 @@ export default function HomeScreen() {
       </View>
 
       <Card>
-        <SectionTitle>AI summary preview</SectionTitle>
+        <SectionTitle>Smart Summary preview</SectionTitle>
         <Text style={{ color: C.text, fontSize: 13, lineHeight: 20 }}>
-          In the filtered Q3 snapshot, institutional filer counts rose for{' '}
+          In the filtered {currentQuarter} snapshot, institutional filer counts rose for{' '}
           {formatNumber(institutionUpCount, 0)} tracked stocks, and reported
           shares rose for {formatNumber(shareUpCount, 0)}. These are filing
           comparisons only; the data does not explain why a manager changed a
           position.
         </Text>
         <Text style={{ color: C.muted, fontSize: 11, lineHeight: 16, marginTop: 7 }}>
-          Data-generated from reported counts; no external AI model call is made.
+          Formula-based summary from reported filing counts; no AI model is called unless a remote summary endpoint is configured.
         </Text>
         <Button
           onPress={() => router.push('/ai-summary')}
           testID="home-full-summary"
           tone="secondary"
         >
-          View full AI summary · Premium
+          View full Smart Summary · Premium
         </Button>
       </Card>
 
@@ -194,7 +197,7 @@ export default function HomeScreen() {
                 {row.ticker} · {row.manager}
               </Text>
               <Text style={{ color: C.muted, fontSize: 11, marginTop: 3 }}>
-                Opened in Q3 · {formatShares(row.change, true)}
+                Opened in {currentQuarter} · {formatShares(row.change, true)}
               </Text>
             </View>
           ))

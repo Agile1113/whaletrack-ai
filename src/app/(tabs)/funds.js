@@ -15,6 +15,7 @@ import {
   formatNumber,
 } from '../../components/ui';
 import { useDataSnapshot } from '../../lib/dataSnapshotContext';
+const { formatQuarter } = require('../../lib/periods.cjs');
 
 const PAGE_SIZE = 24;
 const VALUE_STATUS_ORDER = {
@@ -23,14 +24,14 @@ const VALUE_STATUS_ORDER = {
   unverified: 2,
 };
 
-function valueUnitCopy(status) {
-  if (status === 'checked_usd') return 'USD units checked against Q3 closes';
+function valueUnitCopy(status, period) {
+  if (status === 'checked_usd') return `USD units checked against ${period} closes`;
   if (status === 'partially_checked') return 'Partial unit check; some amounts remain as filed';
   return 'Unit unverified; amount shown as filed';
 }
 
 export default function FundsScreen() {
-  const { funds } = useDataSnapshot();
+  const { funds, coverage } = useDataSnapshot();
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [expanded, setExpanded] = useState({});
@@ -47,6 +48,7 @@ export default function FundsScreen() {
     );
   }, [search, funds]);
   const visible = results.slice(0, limit);
+  const currentQuarter = formatQuarter(coverage.period);
 
   function updateQuery(value) {
     setQuery(value);
@@ -57,7 +59,7 @@ export default function FundsScreen() {
     <Screen testID="screen-funds">
       <PageTitle
         eyebrow="Institution directory"
-        subtitle="Browse reporting managers and their largest positions in the filtered filing subset."
+        subtitle={`Browse managers and their largest positions in the ${currentQuarter} filtered filing subset.`}
       >
         Fund tracker
       </PageTitle>
@@ -89,7 +91,7 @@ export default function FundsScreen() {
               style={{ color: C.muted, fontSize: 10, lineHeight: 15, marginTop: 3 }}
               testID={`fund-value-unit-${fund.cik}`}
             >
-              {valueUnitCopy(fund.valueUnitStatus)}
+              {valueUnitCopy(fund.valueUnitStatus, currentQuarter)}
             </Text>
             <Text style={{ color: C.accent, fontSize: 12, fontWeight: '800', marginTop: 14 }}>
               Top holdings in this subset
@@ -144,7 +146,7 @@ export default function FundsScreen() {
       })}
       {results.length === 0 ? (
         <EmptyState title="No managers found">
-          Try another name or CIK. Managers appear when they have filtered Q3 share positions.
+          Try another name or CIK. Managers appear when they have filtered {currentQuarter} share positions.
         </EmptyState>
       ) : null}
       {results.length > visible.length ? (

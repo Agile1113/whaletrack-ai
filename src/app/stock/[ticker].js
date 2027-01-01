@@ -22,14 +22,20 @@ import { useDataSnapshot } from '../../lib/dataSnapshotContext';
 import { useSubscription } from '../../lib/billing';
 import { useWhaleDatabase } from '../../lib/database';
 import { getWatchlist, toggleWatchlist } from '../../lib/watchlist';
+import { useSmartSummary } from '../../lib/useSmartSummary';
+const { comparisonLabel, formatQuarter } = require('../../lib/periods.cjs');
 
 const HOLDER_PAGE_SIZE = 40;
 const CHANGE_PAGE_SIZE = 50;
 
-function changeSummary(stock) {
+function changeSummary(stock, coverage) {
   const institutionDelta = Number(stock.institutions || 0) - Number(stock.prevInstitutions || 0);
   const shareDelta = Number(stock.shares || 0) - Number(stock.prevShares || 0);
-  return `Q3 reported ${formatExactCount(stock.institutions)} filers (${institutionDelta >= 0 ? '+' : ''}${formatExactCount(institutionDelta)} vs Q2) with ${formatNumber(stock.shares, 0)} shares (${formatShares(shareDelta)} net change). This filtered filing snapshot does not show trade timing or intent.`;
+  const [current, previous] = comparisonLabel(
+    coverage.period,
+    coverage.previousPeriod,
+  ).split(' vs ');
+  return `${current} reported ${formatExactCount(stock.institutions)} filers (${institutionDelta >= 0 ? '+' : ''}${formatExactCount(institutionDelta)} vs ${previous || 'prior quarter'}) with ${formatNumber(stock.shares, 0)} shares (${formatShares(shareDelta)} net change). This filtered filing snapshot does not show trade timing or intent.`;
 }
 
 export default function StockDetailScreen() {
@@ -37,6 +43,13 @@ export default function StockDetailScreen() {
   const ticker = Array.isArray(routeTicker) ? routeTicker[0] : routeTicker;
   const snapshot = useDataSnapshot();
   const stock = findStock(ticker, snapshot);
+  const { coverage, dataVersion, aiSummaryEndpoint } = snapshot;
+  const smartSummary = useSmartSummary(aiSummaryEndpoint, {
+    dataVersion,
+    period: coverage.period,
+    previousPeriod: coverage.previousPeriod,
+    ticker: stock?.ticker,
+  });
   const database = useWhaleDatabase();
   const { entitled } = useSubscription();
   const [side, setSide] = useState('Buyers');
@@ -223,20 +236,24 @@ export default function StockDetailScreen() {
             : `${Number(stock.ownershipPct).toFixed(1)}%`}
         </Text>
         <Text style={{ color: C.muted, fontSize: 12, marginTop: 3 }}>
-          Reported ownership in the filtered 13F subset · Q3 2026
+          Reported ownership in the filtered 13F subset · {formatQuarter(coverage.period)}
         </Text>
         <View style={{ flexDirection: 'row', gap: 18, marginTop: 16 }}>
           <View style={{ flex: 1 }}>
             <Text style={{ color: C.text, fontSize: 18, fontWeight: '800' }}>
               {formatExactCount(stock.institutions)}
             </Text>
-            <Text style={{ color: C.muted, fontSize: 11, marginTop: 3 }}>Q3 reporting filers</Text>
+            <Text style={{ color: C.muted, fontSize: 11, marginTop: 3 }}>
+              {formatQuarter(coverage.period)} reporting filers
+            </Text>
           </View>
           <View style={{ flex: 1 }}>
             <Text style={{ color: C.text, fontSize: 18, fontWeight: '800' }}>
               {formatExactCount(stock.prevInstitutions)}
             </Text>
-            <Text style={{ color: C.muted, fontSize: 11, marginTop: 3 }}>Q2 reporting filers</Text>
+            <Text style={{ color: C.muted, fontSize: 11, marginTop: 3 }}>
+              {formatQuarter(coverage.previousPeriod, 'Prior quarter')} reporting filers
+            </Text>
           </View>
         </View>
         <Text style={{ color: C.muted, fontSize: 12, lineHeight: 18, marginTop: 13 }}>
@@ -265,16 +282,20 @@ export default function StockDetailScreen() {
       </Card>
 
       <Card>
-        <SectionTitle>AI summary preview</SectionTitle>
+        <SectionTitle>Smart Summary preview</SectionTitle>
         <Text style={{ color: C.text, fontSize: 13, lineHeight: 20 }}>
-          {changeSummary(stock)}
+          {smartSummary.summary || changeSummary(stock, coverage)}
         </Text>
         <Text style={{ color: C.muted, fontSize: 11, lineHeight: 16, marginTop: 7 }}>
-          Data-generated from filings; no external AI model call is made.
+          {smartSummary.status === 'remote'
+            ? 'Remote AI summary from the configured endpoint.'
+            : smartSummary.configured
+              ? 'Formula-based summary shown because the remote summary endpoint is unavailable.'
+              : 'Formula-based summary from reported filings; no AI model is called.'}
         </Text>
         {entitled ? (
           <Text style={{ color: C.muted, fontSize: 12, lineHeight: 18, marginTop: 10 }}>
-            Full summary: {formatNumber(stock.changeCounts?.new || 0, 0)} new,{' '}
+            Full Smart Summary: {formatNumber(stock.changeCounts?.new || 0, 0)} new,{' '}
             {formatNumber(stock.changeCounts?.increased || 0, 0)} increased,{' '}
             {formatNumber(stock.changeCounts?.reduced || 0, 0)} reduced, and{' '}
             {formatNumber(stock.changeCounts?.closed || 0, 0)} closed records.
@@ -286,7 +307,7 @@ export default function StockDetailScreen() {
             testID="detail-ai-paywall"
             tone="secondary"
           >
-            Unlock full AI summary
+            Unlock full Smart Summary
           </Button>
         )}
       </Card>
@@ -294,7 +315,7 @@ export default function StockDetailScreen() {
       <Card>
         <SectionTitle>Quarterly reported shares</SectionTitle>
         <Text style={{ color: C.muted, fontSize: 11, marginBottom: 12 }}>
-          Share counts compare Q2 with Q3; the Q3 ownership percentage uses Q3 shares outstanding.
+          Share counts compare {formatQuarter(coverage.previousPeriod, 'prior quarter')} with {formatQuarter(coverage.period)}; the ownership percentage uses period-end shares outstanding.
         </Text>
         <View style={{ alignItems: 'flex-end', flexDirection: 'row', height: 132, justifyContent: 'space-around' }}>
           {shareValues.map((value, index) => (
@@ -311,7 +332,7 @@ export default function StockDetailScreen() {
                 }}
               />
               <Text style={{ color: C.muted, fontSize: 11, marginTop: 6 }}>
-                {index ? 'Q3 2026' : 'Q2 2026'}
+                {formatQuarter(index ? coverage.period : coverage.previousPeriod)}
               </Text>
             </View>
           ))}
@@ -335,7 +356,7 @@ export default function StockDetailScreen() {
           ))}
         </View>
         <SectionTitle>
-          {side} vs Q2 · {entitled ? changeRows.length : freeChanges.length} shown
+          {side} vs {formatQuarter(coverage.previousPeriod, 'prior quarter')} · {entitled ? changeRows.length : freeChanges.length} shown
         </SectionTitle>
         <Text style={{ color: C.muted, fontSize: 11, marginBottom: 6 }}>
           New and increased positions are buyers; reduced and closed positions are sellers.
